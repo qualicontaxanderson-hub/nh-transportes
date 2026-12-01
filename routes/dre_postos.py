@@ -1410,9 +1410,26 @@ def _sem_cmv_inicio(conn, data_inicio):
     except (ValueError, TypeError):
         ini = prim
     if ini < prim:
-        return (prim.strftime('%Y-%m-%d'),
-                'O lucro vem da leitura dos tanques, e o primeiro mês inteiro medido começa em %s: o período foi ajustado.'
-                % prim.strftime('%d/%m/%Y'))
+        # Antes da leitura de tanque: vale a conta histórica, se houver nota.
+        from utils import lucro_historico
+        cur = conn.cursor()
+        try:
+            h = lucro_historico.primeiro_dia(cur)
+        finally:
+            cur.close()
+        if not h:
+            return (prim.strftime('%Y-%m-%d'),
+                    'O lucro vem da leitura dos tanques, e o primeiro mês inteiro medido começa em %s: o período foi ajustado.'
+                    % prim.strftime('%d/%m/%Y'))
+        h = date(h.year, h.month, 1)
+        aviso = ('Até %s não havia leitura de tanque: nesses meses o lucro é calculado pela data de '
+                 'emissão das notas de compra e pelo estoque digitado no caixa. De %s em diante, '
+                 'pela leitura dos tanques (igual ao Lucro Postos Migrados).'
+                 % (date.fromordinal(prim.toordinal() - 1).strftime('%d/%m/%Y'),
+                    prim.strftime('%d/%m/%Y')))
+        if ini < h:
+            return h.strftime('%Y-%m-%d'), aviso + ' O período foi ajustado para começar em %s.' % h.strftime('%d/%m/%Y')
+        return data_inicio, aviso
     return data_inicio, ''
 
 
@@ -1444,7 +1461,28 @@ def _lucro_migrado_mensal(conn, months, data_inicio, data_fim, empresa_ids):
             nomes = {r['id']: r['nome'] for r in cur.fetchall()}
             if not nomes:
                 continue          # empresa sem tanque medido não tem lucro de pista
+            # Meses anteriores ao primeiro mês inteiro medido: conta histórica
+            # (nota pela emissão + estoque do caixa). Os medidos não mudam.
+            cur.execute("SELECT MIN(DATE(data_leitura)) AS d FROM leitura_tanque_diaria "
+                        "WHERE cliente_id = %s", (cid,))
+            medido = cur.fetchone()['d']
+            if medido and medido.day > 1:
+                medido = (date(medido.year + 1, 1, 1) if medido.month == 12
+                          else date(medido.year, medido.month + 1, 1))
+            hist = {}
+            if medido and any(date(m['year'], m['month'], 1) < medido for m in months):
+                from utils import lucro_historico
+                hist = lucro_historico.apurar_mensal(
+                    cur, cid, list(nomes), date.fromordinal(medido.toordinal() - 1))
             for m in months:
+                if medido and date(m['year'], m['month'], 1) < medido:
+                    for pid, t in hist.get((m['year'], m['month']), {}).items():
+                        por_mes[m['key']] = por_mes.get(m['key'], 0.0) + t['lucro_rs']
+                        e = por_prod.setdefault(m['key'], {}).setdefault(
+                            nomes.get(pid, 'Produto %s' % pid), {'reais': 0.0, 'litros': 0.0})
+                        e['reais'] += t['lucro_rs']
+                        e['litros'] += t['venda_l']
+                    continue
                 ini = max(date(m['year'], m['month'], 1), d_ini)
                 prox = (date(m['year'] + 1, 1, 1) if m['month'] == 12
                         else date(m['year'], m['month'] + 1, 1))
