@@ -1411,7 +1411,7 @@ def _sem_cmv_inicio(conn, data_inicio):
         ini = prim
     if ini < prim:
         return (prim.strftime('%Y-%m-%d'),
-                'O lucro vem da leitura dos tanques, que começa em %s: o período foi ajustado.'
+                'O lucro vem da leitura dos tanques, e o primeiro mês inteiro medido começa em %s: o período foi ajustado.'
                 % prim.strftime('%d/%m/%Y'))
     return data_inicio, ''
 
