@@ -1374,6 +1374,98 @@ def dre_filtro_importar():
 @admin_required
 def dre_postos():
     """DRE Postos — Demonstração do Resultado do Exercício."""
+    return _dre_view(False)
+
+
+@bp.route('/dre_postos_sem_cmv', methods=['GET'])
+@login_required
+@admin_required
+def dre_postos_sem_cmv():
+    """DRE Postos — Sem CMV: lucro bruto do mês (Lucro Postos Migrados) − despesas.
+
+    01/12/2026: no DRE comum o CMV sai de estoque inicial + compras − estoque
+    final, e o combustível parado no tanque entra no resultado do mês. Aqui o
+    lucro é o da venda (cupom − custo corrido), o mesmo número da tela Lucro
+    Postos Migrados, e dele saem as mesmas despesas do DRE.
+    """
+    return _dre_view(True)
+
+
+def _sem_cmv_inicio(conn, data_inicio):
+    """O Sem CMV só existe onde há leitura de tanque: devolve o início do
+    período ajustado ao primeiro mês inteiro medido, e o aviso para a tela."""
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT MIN(DATE(data_leitura)) FROM leitura_tanque_diaria")
+        r = cur.fetchone()
+    finally:
+        cur.close()
+    prim = r[0] if r else None
+    if not prim:
+        return data_inicio, 'Ainda não há leitura de tanque: sem ela não há lucro a apurar.'
+    if prim.day > 1:
+        prim = date(prim.year + 1, 1, 1) if prim.month == 12 else date(prim.year, prim.month + 1, 1)
+    try:
+        ini = datetime.strptime(data_inicio, '%Y-%m-%d').date()
+    except (ValueError, TypeError):
+        ini = prim
+    if ini < prim:
+        return (prim.strftime('%Y-%m-%d'),
+                'O lucro vem da leitura dos tanques, que começa em %s: o período foi ajustado.'
+                % prim.strftime('%d/%m/%Y'))
+    return data_inicio, ''
+
+
+def _lucro_migrado_mensal(conn, months, data_inicio, data_fim, empresa_ids):
+    """Lucro bruto por mês e por produto, pela MESMA conta da tela Lucro Postos
+    Migrados (utils.lucro_migrado.apurar, base nota), um mês de cada vez — é
+    assim que a tela apura, e é assim que o número bate com ela.
+
+    Retorna ({mk: R$}, {mk: {produto: {'reais': lucro, 'litros': vendidos}}}).
+    """
+    from utils import lucro_migrado
+    from utils.fuso import hoje_brasilia
+    por_mes, por_prod = {}, {}
+    try:
+        d_ini = datetime.strptime(data_inicio, '%Y-%m-%d').date()
+        d_fim = min(datetime.strptime(data_fim, '%Y-%m-%d').date(), hoje_brasilia())
+    except (ValueError, TypeError):
+        return por_mes, por_prod
+    cur = conn.cursor(dictionary=True)
+    try:
+        for eid in empresa_ids:
+            try:
+                cid = int(eid)
+            except (TypeError, ValueError):
+                continue
+            cur.execute("""SELECT DISTINCT p.id, p.nome FROM produto p
+                             JOIN leitura_tanque_diaria l ON l.produto_id = p.id
+                            WHERE l.cliente_id = %s""", (cid,))
+            nomes = {r['id']: r['nome'] for r in cur.fetchall()}
+            if not nomes:
+                continue          # empresa sem tanque medido não tem lucro de pista
+            for m in months:
+                ini = max(date(m['year'], m['month'], 1), d_ini)
+                prox = (date(m['year'] + 1, 1, 1) if m['month'] == 12
+                        else date(m['year'], m['month'] + 1, 1))
+                fim = min(date.fromordinal(prox.toordinal() - 1), d_fim)
+                if ini > fim:
+                    continue
+                ap = lucro_migrado.apurar(cur, cid, list(nomes), ini, fim, 'nota')
+                for pid, dado in ap.items():
+                    t = dado['total']
+                    por_mes[m['key']] = por_mes.get(m['key'], 0.0) + t['lucro_rs']
+                    e = por_prod.setdefault(m['key'], {}).setdefault(
+                        nomes.get(pid, 'Produto %s' % pid), {'reais': 0.0, 'litros': 0.0})
+                    e['reais'] += t['lucro_rs']
+                    e['litros'] += t['venda_l']
+    finally:
+        cur.close()
+    return por_mes, por_prod
+
+
+def _dre_view(sem_cmv):
+    rota = url_for('dre_postos.dre_postos_sem_cmv' if sem_cmv else 'dre_postos.dre_postos')
     args = request.args
 
     # Sem nada na URL: abre o filtro marcado como padrão (se houver)
@@ -1385,7 +1477,7 @@ def dre_postos():
             finally:
                 _c.close()
             if padrao and padrao['params']:
-                return redirect(url_for('dre_postos.dre_postos') + '?' + padrao['params'])
+                return redirect(rota + '?' + padrao['params'])
         except Exception:
             logging.getLogger(__name__).exception('dre_postos: filtro padrão')
 
@@ -1405,6 +1497,9 @@ def dre_postos():
         empresas = _empresas_list(conn)
         titulos  = _titulos_list(conn)
         formas   = _formas_recebimento_aluguel_prazo(conn)
+        lm_aviso = ''
+        if sem_cmv:
+            data_inicio, lm_aviso = _sem_cmv_inicio(conn, data_inicio)
         months   = _months_in_range(data_inicio, data_fim)
 
         empresas_por_id = {str(e['id']): e['nome'] for e in empresas}
@@ -1735,6 +1830,17 @@ def dre_postos():
 
         grand_receitas = sum(receitas_by_month.values())
 
+        # ── Sem CMV: a "receita" é o lucro bruto do Lucro Postos Migrados ──
+        lm_prod: dict = {}
+        if sem_cmv:
+            _lm, lm_prod = _lucro_migrado_mensal(
+                conn, months, data_inicio, data_fim,
+                [e for e, c in empresa_configs.items() if c['include_vendas']])
+            receitas_by_month = {m['key']: _lm.get(m['key'], 0.0) for m in months}
+            grand_receitas = sum(receitas_by_month.values())
+            cmv_by_month = {m['key']: 0.0 for m in months}
+            grand_cmv = 0.0
+
         # ── Lucro = Receitas − CMV − Despesas ─────────────────────────────
         lucro_by_month: dict = {}
         for m in months:
@@ -1775,6 +1881,8 @@ def dre_postos():
 
     return render_template(
         'relatorios/dre_postos.html',
+        sem_cmv=sem_cmv, rota=rota, lm_prod=lm_prod, lm_aviso=lm_aviso,
+        grand_lm_prod=_grand_por_produto(lm_prod, months),
         # filtros / estado do formulário
         empresas=empresas,
         titulos=titulos,

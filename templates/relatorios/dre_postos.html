@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}DRE Postos{% endblock %}
+{% block title %}DRE Postos{{ ' - Sem CMV' if sem_cmv }}{% endblock %}
 
 {#- DRE refeito em 23/11/2026 (pedido do Anderson: "repagine tudo, capricha").
     Mesmas contas de antes, com três regras novas vindas da rota:
@@ -309,7 +309,7 @@ body.dre-aberta .dre-veu{ display:block; } body.dre-aberta .dre-jan{ display:fle
   <div class="topo">
     <div class="topo__i"><i class="bi bi-graph-up-arrow"></i></div>
     <div>
-      <div class="topo__t">DRE — Demonstração do Resultado</div>
+      <div class="topo__t">DRE — {{ 'Sem CMV · lucro do mês menos as despesas' if sem_cmv else 'Demonstração do Resultado' }}</div>
       <div class="topo__s">
         {% if nomes_sel %}{{ nomes_sel|join(' + ') }}{% else %}Escolha a empresa{% endif %}
         · {{ data_inicio[8:10] }}/{{ data_inicio[5:7] }}/{{ data_inicio[0:4] }} a {{ data_fim[8:10] }}/{{ data_fim[5:7] }}/{{ data_fim[0:4] }}
@@ -334,7 +334,7 @@ body.dre-aberta .dre-veu{ display:block; } body.dre-aberta .dre-jan{ display:fle
       <span class="rot" style="padding:0"><i class="bi bi-bookmark-star"></i> Filtros salvos</span>
       {% for f in filtros_salvos %}
       <span class="sv" data-params="{{ f.params }}">
-        <a href="{{ url_for('dre_postos.dre_postos') }}?{{ f.params }}" title="Abrir este filtro">
+        <a href="{{ rota }}?{{ f.params }}" title="Abrir este filtro">
           {% if f.padrao %}<i class="bi bi-star-fill" style="color:#e0a100"></i>{% endif %}{{ f.nome }}</a>
         <form method="post" action="{{ url_for('dre_postos.dre_filtro_acao', fid=f.id, acao='padrao') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -445,7 +445,7 @@ body.dre-aberta .dre-veu{ display:block; } body.dre-aberta .dre-jan{ display:fle
       <div class="flt__acoes">
         <button type="submit" class="bt bt--pri"><i class="bi bi-search"></i> Aplicar</button>
         <button type="button" class="bt bt--ghost" id="btAjustes"><i class="bi bi-sliders"></i> Ajustes por empresa <span id="qtAjustes" class="sub-l"></span></button>
-        <a class="bt bt--ghost" href="{{ url_for('dre_postos.dre_postos') }}?per=ano"><i class="bi bi-arrow-counterclockwise"></i> Limpar</a>
+        <a class="bt bt--ghost" href="{{ rota }}?per=ano"><i class="bi bi-arrow-counterclockwise"></i> Limpar</a>
         <div class="dir">
           <div class="salvar-cx" id="salvarCx">
             <input type="text" id="svNome" maxlength="80" placeholder="Nome do filtro (ex.: NH GTBA no ano)">
@@ -475,6 +475,20 @@ body.dre-aberta .dre-veu{ display:block; } body.dre-aberta .dre-jan{ display:fle
 
   {# ═══════════════════════ NÚMEROS DO PERÍODO ═══════════════════════ #}
   {% set lucro_bruto = grand_receitas - grand_cmv %}
+  {% if sem_cmv and lm_aviso %}<div class="nota" style="margin-bottom:.8rem"><i class="bi bi-info-circle"></i> {{ lm_aviso }}</div>{% endif %}
+  {% if sem_cmv %}
+  <div class="kpis">
+    <div class="kpi" style="--c:#2f9e5d">
+      <div class="r">Lucro bruto</div><div class="v num">{{ brl(grand_receitas) }}</div>
+      <div class="s">da venda de combustível · Lucro Postos Migrados</div></div>
+    <div class="kpi" style="--c:#b42318">
+      <div class="r">Despesas</div><div class="v num">{{ brl(grand_despesas) }}</div>
+      <div class="s">{{ pct(grand_despesas, grand_receitas) }} do lucro bruto</div></div>
+    <div class="kpi res{{ ' neg' if grand_lucro < 0 }}" style="--c:{{ '#b42318' if grand_lucro < 0 else '#146c43' }}">
+      <div class="r">{{ 'Prejuízo' if grand_lucro < 0 else 'Lucro' }} do período</div><div class="v num">{{ brl(grand_lucro) }}</div>
+      <div class="s">lucro bruto − despesas</div></div>
+  </div>
+  {% else %}
   <div class="kpis">
     <div class="kpi" style="--c:#2f9e5d">
       <div class="r">Receitas</div><div class="v num">{{ brl(grand_receitas) }}</div>
@@ -492,6 +506,7 @@ body.dre-aberta .dre-veu{ display:block; } body.dre-aberta .dre-jan{ display:fle
       <div class="r">Margem</div><div class="v num">{{ pct(grand_lucro, grand_receitas) }}</div>
       <div class="s">lucro ÷ receitas</div></div>
   </div>
+  {% endif %}
 
   <div class="painel">
     <div class="card2">
@@ -559,10 +574,24 @@ body.dre-aberta .dre-veu{ display:block; } body.dre-aberta .dre-jan{ display:fle
         <thead><tr>
           <th>Descrição</th>
           {% for m in months %}<th>{{ m.label }}{{ '/' ~ m.year if months|length > 12 }}</th>{% endfor %}
-          <th class="acum">Total</th><th class="av">% rec.</th>
+          <th class="acum">Total</th><th class="av">{{ '% lucro' if sem_cmv else '% rec.' }}</th>
         </tr></thead>
         <tbody>
 
+        {% if sem_cmv %}
+        {# ── SEM CMV: o lucro bruto do mês vem pronto do Lucro Postos Migrados ── #}
+        <tr class="l-sec"><td colspan="{{ months|length + 3 }}"><i class="bi bi-arrow-up-circle"></i> Lucro do mês</td></tr>
+        <tr class="l-grp" data-abre="lm"><td><span class="seta">›</span><i class="bi bi-fuel-pump-fill ic" style="color:#2f9e5d"></i>Lucro bruto <span class="sub-l">Lucro Postos Migrados</span></td>
+          {{ vals(receitas_by_month, grand_receitas) }}</tr>
+        {% for p in grand_lm_prod.keys()|sort %}
+        <tr class="l-it" data-pai="lm" hidden><td>{{ p }}</td>
+          {% set bym = {} %}{% for m in months %}{% set _ = bym.update({m.key: lm_prod.get(m.key, {}).get(p, {}).get('reais', 0)}) %}{% endfor %}
+          {{ vals(bym, grand_lm_prod.get(p, {}).get('reais', 0)) }}</tr>
+        <tr class="l-it2" data-pai="lm" hidden><td>litros vendidos</td>
+          {% set bym = {} %}{% for m in months %}{% set _ = bym.update({m.key: lm_prod.get(m.key, {}).get(p, {}).get('litros', 0)}) %}{% endfor %}
+          {{ valsL(bym, grand_lm_prod.get(p, {}).get('litros', 0)) }}</tr>
+        {% endfor %}
+        {% else %}
         {# ── RECEITAS ── #}
         <tr class="l-sec"><td colspan="{{ months|length + 3 }}"><i class="bi bi-arrow-up-circle"></i> Receitas</td></tr>
         {% if any_include_vendas %}
@@ -641,6 +670,8 @@ body.dre-aberta .dre-veu{ display:block; } body.dre-aberta .dre-jan{ display:fle
             <td class="{{ 'pos' if lucro_bruto >= 0 else 'neg' }}">{{ brl0(lucro_bruto) }}</td><td class="av">{{ pct(lucro_bruto, grand_receitas) }}</td></tr>
         {% endif %}
 
+        {% endif %}{# fim do sem_cmv / receitas+CMV #}
+
         {# ── DESPESAS ── #}
         <tr class="l-sec desp"><td colspan="{{ months|length + 3 }}"><i class="bi bi-arrow-down-circle"></i> Despesas</td></tr>
         {% if not despesas_blocks and not grand_cartoes %}
@@ -670,10 +701,10 @@ body.dre-aberta .dre-veu{ display:block; } body.dre-aberta .dre-jan{ display:fle
         <tr class="l-tot desp"><td><i class="bi bi-dash-circle-fill"></i> Total despesas</td>{{ vals(grand_despesas_by_month, grand_despesas) }}</tr>
 
         {# ── RESULTADO ── #}
-        <tr class="l-res"><td><i class="bi bi-trophy-fill"></i> = {{ 'Prejuízo' if grand_lucro < 0 else 'Lucro' }} operacional</td>
+        <tr class="l-res"><td><i class="bi bi-trophy-fill"></i> = {{ 'Prejuízo' if grand_lucro < 0 else 'Lucro' }} {{ 'do mês' if sem_cmv else 'operacional' }}</td>
           {% for m in months %}{% set v = lucro_by_month.get(m.key, 0) %}<td class="{{ 'pos' if v >= 0 else 'neg' }}">{{ brl0(v) }}</td>{% endfor %}
           <td class="{{ 'pos' if grand_lucro >= 0 else 'neg' }}">{{ brl0(grand_lucro) }}</td><td class="av">{{ pct(grand_lucro, grand_receitas) }}</td></tr>
-        <tr class="l-marg"><td>Margem</td>
+        <tr class="l-marg"><td>{{ 'Sobra do lucro bruto' if sem_cmv else 'Margem' }}</td>
           {% for m in months %}<td>{{ pct(lucro_by_month.get(m.key, 0), receitas_by_month.get(m.key, 0)) }}</td>{% endfor %}
           <td>{{ pct(grand_lucro, grand_receitas) }}</td><td class="av"></td></tr>
         <tr class="l-acu"><td><i class="bi bi-graph-up-arrow"></i> Lucro acumulado</td>
@@ -941,7 +972,7 @@ body.dre-aberta .dre-veu{ display:block; } body.dre-aberta .dre-jan{ display:fle
   var dica = qs('#dreDica');
   qsa('.gm').forEach(function (g) {
     g.addEventListener('mousemove', function (e) {
-      dica.innerHTML = '<b>' + g.dataset.mes + '</b><br>Receitas ' + g.dataset.rec + '<br>CMV ' + g.dataset.cmv +
+      dica.innerHTML = '<b>' + g.dataset.mes + '</b><br>{{ 'Lucro bruto' if sem_cmv else 'Receitas' }} ' + g.dataset.rec + {% if not sem_cmv %}'<br>CMV ' + g.dataset.cmv +{% endif %}
                        '<br>Despesas ' + g.dataset.des + '<br><b>Resultado ' + g.dataset.res + '</b>';
       dica.style.display = 'block';
       dica.style.left = Math.min(e.clientX + 14, window.innerWidth - 210) + 'px';
