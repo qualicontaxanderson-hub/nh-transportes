@@ -445,6 +445,38 @@ def _fetch_estoque_mensal(conn, data_inicio, data_fim, empresa_ids, months):
     except Exception:
         pass
 
+    # ── Leitura dos tanques (Estoque Migrados) manda quando existe ───────────
+    # 01/12/2026: a medição de abertura (05:00) chega sozinha todo dia; o
+    # estoque digitado no caixa só existe depois que o dia 01 é lançado, e o
+    # DRE ficava sem estoque final. Onde há leitura no dia, ela substitui o
+    # digitado; onde não há (antes de 28/07/2026), segue o caixa.
+    try:
+        emp_cond_l = f'AND l.cliente_id IN ({ph_emp})' if ph_emp else ''
+        cur.execute(f"""
+            SELECT DATE(l.data_leitura) AS dia, l.tanque,
+                   COALESCE(p.nome, 'Sem produto') AS produto_nome,
+                   l.volume_atual AS litros
+            FROM leitura_tanque_diaria l
+            LEFT JOIN produto p ON p.id = l.produto_id
+            WHERE DATE(l.data_leitura) IN ({ph_dates})
+              AND l.volume_atual IS NOT NULL
+              {emp_cond_l}
+            ORDER BY l.data_leitura
+        """, all_dates + emp_params)
+        lidos: dict = {}
+        vistos = set()
+        for r in cur.fetchall():
+            chave = (r['dia'], r['tanque'])
+            if chave in vistos:          # só a primeira leitura do dia por tanque
+                continue
+            vistos.add(chave)
+            prods = lidos.setdefault(r['dia'], {})
+            prods[r['produto_nome']] = prods.get(r['produto_nome'], 0.0) + float(r['litros'] or 0)
+        for d, prods in lidos.items():
+            stock_by_date[d] = prods
+    except Exception:
+        pass
+
     # ── Custo médio ponderado por produto (R$/litro) via fretes ─────────────
     avg_cost: dict = {}
     try:
