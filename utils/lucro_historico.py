@@ -93,6 +93,9 @@ def apurar_mensal(cur, cliente_id, produto_ids, fim):
     ini = primeiro_dia(cur, cliente_id)
     if not produto_ids or not ini or ini > fim:
         return {}
+    # a primeira nota pode ser do dia 02: a conta abre no dia 01 do mês,
+    # senão as vendas do primeiro dia ficariam de fora
+    ini = ini.replace(day=1)
 
     venda = lm._vendas(cur, cliente_id, ini, fim)
     ent = _entradas(cur, cliente_id, produto_ids, ini, fim)
